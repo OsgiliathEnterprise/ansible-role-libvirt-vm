@@ -22,12 +22,58 @@
     usb_device: "{{ item }}"
   with_items: "{{ usb_devices }}"
 
+- name: List existing libvirt domains when reconciling in place
+  community.libvirt.virt:
+    command: list_vms
+    uri: "{{ libvirt_vm_uri | default(omit, true) }}"
+  register: _libvirt_existing_vms
+  when: vm.reconcile_existing | default(false) | bool
+  become: "{{ libvirt_vm_sudo }}"
+
+- name: Fetch existing libvirt domain XML when reconciling in place
+  community.libvirt.virt:
+    name: "{{ vm.name }}"
+    command: get_xml
+    uri: "{{ libvirt_vm_uri | default(omit, true) }}"
+  register: _libvirt_existing_vm_xml
+  when:
+    - vm.reconcile_existing | default(false) | bool
+    - vm.name in (_libvirt_existing_vms.list_vms | default([]))
+  become: "{{ libvirt_vm_sudo }}"
+
 - name: Ensure the VM is defined
   community.libvirt.virt:
     name: "{{ vm.name }}"
     command: define
-    xml: "{{ lookup('template', vm.xml_file | default('vm.xml.j2')) }}"
+    xml: >-
+      {{
+        (_libvirt_existing_vm_xml.get_xml | reconcile_libvirt_vm_xml(vm, _libvirt_reconcile_defaults))
+        if ((vm.reconcile_existing | default(false) | bool) and (vm.name in (_libvirt_existing_vms.list_vms | default([]))))
+        else lookup('template', vm.xml_file | default('vm.xml.j2'))
+      }}
     uri: "{{ libvirt_vm_uri | default(omit, true) }}"
+  vars:
+    _libvirt_reconcile_defaults:
+      engine: "{{ libvirt_vm_engine }}"
+      memory_allocation_mode: "{{ libvirt_vm_memory_allocation_mode }}"
+      memory_sharepages: "{{ libvirt_vm_memory_sharepages }}"
+      vcpu_placement: "{{ libvirt_vm_vcpu_placement }}"
+      cpuset: "{{ libvirt_vm_cpuset }}"
+      iothreads: "{{ libvirt_vm_iothreads }}"
+      cpu_shares: "{{ libvirt_vm_cpu_shares }}"
+      cpu_period: "{{ libvirt_vm_cpu_period }}"
+      cpu_quota: "{{ libvirt_vm_cpu_quota }}"
+      vcpu_scheduler: "{{ libvirt_vm_vcpu_scheduler }}"
+      emulator_scheduler: "{{ libvirt_vm_emulator_scheduler }}"
+      iothread_scheduler: "{{ libvirt_vm_iothread_scheduler }}"
+      discard: "{{ libvirt_volume_default_discard }}"
+      detect_zeroes: "{{ libvirt_volume_default_detect_zeroes }}"
+      cache: "{{ libvirt_volume_default_cache }}"
+      io: "{{ libvirt_volume_default_io }}"
+      memballoon_model: "{{ libvirt_vm_memballoon_model }}"
+      memballoon_autodeflate: "{{ libvirt_vm_memballoon_autodeflate }}"
+      memballoon_free_page_reporting: "{{ libvirt_vm_memballoon_free_page_reporting }}"
+      memballoon_stats_period: "{{ libvirt_vm_memballoon_stats_period }}"
   become: "{{ libvirt_vm_sudo }}"
 
 - name: Ensure the VM is running and started at boot

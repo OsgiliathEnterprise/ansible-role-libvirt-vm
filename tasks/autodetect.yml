@@ -39,6 +39,7 @@
             path: "{{ item }}"
           register: kvm_emulator_result
           with_items:
+            - "/usr/bin/qemu-system-{{ libvirt_vm_arch }}"
             - /usr/bin/kvm
             - /usr/bin/qemu-kvm
             - /usr/libexec/qemu-kvm
@@ -57,13 +58,20 @@
       block:
         - name: Detect the QEMU emulator binary path
           ansible.builtin.stat:
-            path: /usr/libexec/qemu-kvm
+            path: "{{ item }}"
           register: kvm_emulator_result
+          loop:
+            - "/usr/bin/qemu-system-{{ libvirt_vm_arch }}"
+            - /usr/bin/qemu-kvm
+            - /usr/libexec/qemu-kvm
 
         - name: Set a fact containing the QEMU emulator binary path
           ansible.builtin.set_fact:
-            libvirt_vm_emulator: "{{ kvm_emulator_result.stat.path }}"
-          when: kvm_emulator_result.stat.exists
+            libvirt_vm_emulator: "{{ item.item }}"
+          loop: "{{ kvm_emulator_result.results }}"
+          when:
+            - libvirt_vm_emulator is none or libvirt_vm_emulator | length == 0
+            - item.stat.exists
 
     - name: Set a fact when not RedHat and vm engine is qemu
       when:

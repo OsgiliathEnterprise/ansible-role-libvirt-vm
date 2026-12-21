@@ -5,9 +5,62 @@
 {% elif (libvirt_vm_default_uuid_deterministic | bool) or (vm.uuid_deterministic is defined and (vm.uuid_deterministic | bool)) %}
   <uuid>{{ vm.name | to_uuid }}</uuid>
 {% endif %}
-  <memory>{{ vm.memory_mb | int * 1024 }}</memory>
-  <vcpu>{{ vm.vcpus }}</vcpu>
-{% if vm.clock_offset |default( libvirt_vm_clock_offset ) %}
+  <memory unit='KiB'>{{ (vm.memory_mb | int) * 1024 }}</memory>
+  <currentMemory unit='KiB'>{{ (vm.current_memory_mb | default(vm.memory_mb) | int) * 1024 }}</currentMemory>
+{% set mem_alloc_mode = vm.memory_allocation_mode | default(libvirt_vm_memory_allocation_mode) %}
+{% set mem_ksm_share = vm.memory_sharepages | default(libvirt_vm_memory_sharepages) | bool %}
+{% if (mem_alloc_mode | length) > 0 or not mem_ksm_share %}
+  <memoryBacking>
+{% if (mem_alloc_mode | length) > 0 %}
+    <allocation mode='{{ mem_alloc_mode }}'/>
+{% endif %}
+{% if not mem_ksm_share %}
+    <nosharepages/>
+{% endif %}
+  </memoryBacking>
+{% endif %}
+{% set vcpu_placement = vm.vcpu_placement | default(libvirt_vm_vcpu_placement) %}
+{% set vcpu_cpuset = vm.cpuset | default(libvirt_vm_cpuset) %}
+  <vcpu placement='{{ vcpu_placement }}'{% if (vcpu_cpuset | length) > 0 %} cpuset='{{ vcpu_cpuset }}'{% endif %}{% if vm.current_vcpus is defined and vm.current_vcpus is not none and (vm.current_vcpus | int) < (vm.vcpus | int) %} current='{{ vm.current_vcpus | int }}'{% endif %}>{{ vm.vcpus }}</vcpu>
+{% set iothreads_count = vm.iothreads | default(libvirt_vm_iothreads) | int %}
+{% if iothreads_count > 0 %}
+  <iothreads>{{ iothreads_count }}</iothreads>
+{% endif %}
+{% set cpu_shares = vm.cpu_shares | default(libvirt_vm_cpu_shares) %}
+{% set cpu_period = vm.cpu_period | default(libvirt_vm_cpu_period) %}
+{% set cpu_quota = vm.cpu_quota | default(libvirt_vm_cpu_quota) %}
+{% set vcpu_sched = vm.vcpu_scheduler | default(libvirt_vm_vcpu_scheduler) %}
+{% set emulator_sched = vm.emulator_scheduler | default(libvirt_vm_emulator_scheduler) %}
+{% set iothread_sched = vm.iothread_scheduler | default(libvirt_vm_iothread_scheduler) %}
+{% set has_cpu_shares = cpu_shares is not none and (cpu_shares | int) > 0 %}
+{% set has_cpu_period = cpu_period is not none and (cpu_period | int) > 0 %}
+{% set has_cpu_quota = cpu_quota is not none and (cpu_quota | int) != 0 %}
+{% set has_vcpu_sched = libvirt_vm_engine == 'kvm' and (vcpu_sched | length) > 0 %}
+{% set has_emulator_sched = libvirt_vm_engine == 'kvm' and (emulator_sched | length) > 0 %}
+{% set has_iothread_sched = libvirt_vm_engine == 'kvm' and iothreads_count > 0 and (iothread_sched | length) > 0 %}
+{% if has_cpu_shares or has_cpu_period or has_cpu_quota or has_vcpu_sched or has_emulator_sched or has_iothread_sched %}
+  <cputune>
+{% if has_cpu_shares %}
+    <shares>{{ cpu_shares | int }}</shares>
+{% endif %}
+{% if has_cpu_period %}
+    <period>{{ cpu_period | int }}</period>
+{% endif %}
+{% if has_cpu_quota %}
+    <quota>{{ cpu_quota | int }}</quota>
+{% endif %}
+{% if has_vcpu_sched %}
+    <vcpusched vcpus='{% if (vm.vcpus | int) > 1 %}0-{{ (vm.vcpus | int) - 1 }}{% else %}0{% endif %}' scheduler='{{ vcpu_sched }}'{% if vcpu_sched in ['fifo', 'rr'] and vm.vcpu_scheduler_priority is defined %} priority='{{ vm.vcpu_scheduler_priority | int }}'{% endif %}/>
+{% endif %}
+{% if has_emulator_sched %}
+    <emulatorsched scheduler='{{ emulator_sched }}'{% if emulator_sched in ['fifo', 'rr'] and vm.emulator_scheduler_priority is defined %} priority='{{ vm.emulator_scheduler_priority | int }}'{% endif %}/>
+{% endif %}
+{% if has_iothread_sched %}
+    <iothreadsched iothreads='{% if iothreads_count > 1 %}1-{{ iothreads_count }}{% else %}1{% endif %}' scheduler='{{ iothread_sched }}'{% if iothread_sched in ['fifo', 'rr'] and vm.iothread_scheduler_priority is defined %} priority='{{ vm.iothread_scheduler_priority | int }}'{% endif %}/>
+{% endif %}
+  </cputune>
+{% endif %}
+{% if vm.clock_offset | default(libvirt_vm_clock_offset) %}
   <clock offset="{{ vm.clock_offset }}"/>
 {% else %}
   <clock sync="localtime"/>
@@ -24,7 +77,7 @@
     {% if libvirt_vm_arch == 'x86_64' %}
       <bios useserial='yes'/>
     {% endif %}
-    {% if boot_firmware == "efi"  %}
+    {% if boot_firmware == "efi" %}
       {# NOTE: pflash requires qemu 1.6 or newer. There are alternatives for older versions, but
                they do not work with secure boot. See OVMF readme for an overview #}
       <loader readonly='yes' type='pflash'>{{ libvirt_vm_ovmf_efi_firmware_path }}</loader>
@@ -40,17 +93,28 @@
   </features>
 {% if cpu_mode %}
   <cpu mode='{{ cpu_mode }}'>
+  {% if cpu_mode not in ['host-passthrough', 'maximum'] %}
     <model fallback='allow'/>
+  {% endif %}
   </cpu>
 {% endif %}
   <devices>
     <emulator>{{ libvirt_vm_emulator }}</emulator>
 {% for volume in volumes %}
-    <disk type='{{ volume.type | default(libvirt_volume_default_type) }}' device='{{ volume.device | default(libvirt_volume_default_device) }}'>
-      <driver name='qemu' type='{{ volume.format | default(libvirt_volume_default_format) }}' {% if volume.discard is defined %} discard='{{ volume.discard }}' {% endif %}/>
-  {% if volume.type | default(libvirt_volume_default_type) == 'file' %}
-      <source file='{{ volume.file_path |default(libvirt_volume_default_images_path) }}/{{ volume.name}}'/>
-  {% elif volume.type | default(libvirt_volume_default_type) == 'network' %}
+{% set vol_type = volume.type | default(libvirt_volume_default_type) %}
+{% set vol_device = volume.device | default(libvirt_volume_default_device) %}
+{% set vol_format = volume.format | default(libvirt_volume_default_format) %}
+{% set vol_target = volume.target | default('vd' ~ 'abcdefghijklmnopqrstuvwxyz'[loop.index - 1]) %}
+{% set vol_discard = volume.discard | default(libvirt_volume_default_discard) %}
+{% set vol_detect_zeroes = volume.detect_zeroes | default(libvirt_volume_default_detect_zeroes) %}
+{% set vol_cache = volume.cache | default(libvirt_volume_default_cache) %}
+{% set vol_io = volume.io | default(libvirt_volume_default_io) %}
+{% set use_iothread = iothreads_count > 0 and vol_device == 'disk' and vol_target.startswith('vd') %}
+    <disk type='{{ vol_type }}' device='{{ vol_device }}'>
+      <driver name='qemu' type='{{ vol_format }}'{% if (vol_discard | length) > 0 %} discard='{{ vol_discard }}'{% endif %}{% if (vol_detect_zeroes | length) > 0 and (vol_detect_zeroes != 'unmap' or vol_discard == 'unmap') %} detect_zeroes='{{ vol_detect_zeroes }}'{% endif %}{% if (vol_cache | length) > 0 %} cache='{{ vol_cache }}'{% endif %}{% if (vol_io | length) > 0 %} io='{{ vol_io }}'{% endif %}{% if use_iothread %} iothread='1'{% endif %}/>
+  {% if vol_type == 'file' %}
+      <source file='{{ volume.file_path | default(libvirt_volume_default_images_path) }}/{{ volume.name }}'/>
+  {% elif vol_type == 'network' %}
     {% if volume.auth.username is defined %}
       <auth username='{{ volume.auth.username }}'>
         <secret type='{{ volume.auth.type }}' {% if volume.auth.uuid is defined and volume.auth.uuid is not none %} uuid='{{ volume.auth.uuid }}' {% else %} usage='{{ volume.auth.usage }}' {% endif %}/>
@@ -63,16 +127,12 @@
       {% endfor %}
       </source>
     {% endif %} {# End volume.source.name check #}
-  {% elif volume.type | default(libvirt_volume_default_type) == 'block' %}
+  {% elif vol_type == 'block' %}
       <source dev='{{ volume.dev }}'/>
   {% else %} {# End elif volume.type is defined #}
       <source pool='{{ volume.pool }}' volume='{{ volume.name }}'/>
   {% endif %}
-  {% if volume.target is undefined %}
-      <target dev='vd{{ 'abcdefghijklmnopqrstuvwxyz'[loop.index - 1] }}' {% if volume.device | default(libvirt_volume_default_device) == 'cdrom' %}bus='sata'{% endif %}/>
-  {% else %}
-      <target dev='{{ volume.target }}' {% if volume.device | default(libvirt_volume_default_device) == 'cdrom' %}bus='sata'{% endif %}/>
-  {% endif %}
+      <target dev='{{ vol_target }}'{% if vol_device == 'cdrom' %} bus='sata'{% elif vol_target.startswith('vd') %} bus='virtio'{% endif %}/>
     </disk>
 {% endfor %}
 {% for interface in interfaces %}
@@ -103,11 +163,11 @@
 {% endfor %}
 {% if console_log_enabled | bool %}
     <serial type='file'>
-      <source path='{{ console_log_path }}'{{ " append='on'" if console_log_append | bool }}/>
+      <source path='{{ console_log_path }}'{{ " append='on'" if (console_log_append | bool) else "" }}/>
     </serial>
     <serial type='pty'/>
     <console type='file'>
-      <source path='{{ console_log_path }}'{{ " append='on'" if console_log_append | bool }}/>
+      <source path='{{ console_log_path }}'{{ " append='on'" if (console_log_append | bool) else "" }}/>
       <target type='serial'/>
     </console>
 {% else %}
@@ -118,17 +178,17 @@
       <target type='serial' port='0'/>
     </console>
 {% endif %}
-{% if enable_vnc |bool %}
+{% if enable_vnc | bool %}
     <graphics type='vnc' autoport='yes' listen='127.0.0.1'>
       <listen type='address' address='127.0.0.1'/>
     </graphics>
 {% endif %}
-{% if enable_spice |bool %}
+{% if enable_spice | bool %}
     <graphics type='spice' autoport='yes'>
       <listen type='address'/>
     </graphics>
 {% endif %}
-{% if enable_guest_virtio |bool %}
+{% if enable_guest_virtio | bool %}
     <channel type='unix'>
       <target type='virtio' name='org.qemu.guest_agent.0'/>
     </channel>
@@ -140,7 +200,20 @@
         <product id='{{ usb_device.product }}'/>
       </source>
     </hostdev>
-  {% endfor %}
+{% endfor %}
+{% set balloon_model = vm.memballoon_model | default(libvirt_vm_memballoon_model) %}
+{% set balloon_autodeflate = vm.memballoon_autodeflate | default(libvirt_vm_memballoon_autodeflate) | bool %}
+{% set balloon_fpr = vm.memballoon_free_page_reporting | default(libvirt_vm_memballoon_free_page_reporting) | bool %}
+{% set balloon_stats = vm.memballoon_stats_period | default(libvirt_vm_memballoon_stats_period) | int %}
+{% if balloon_model == 'none' %}
+    <memballoon model='none'/>
+{% else %}
+    <memballoon model='{{ balloon_model }}'{% if balloon_autodeflate %} autodeflate='on'{% endif %}{% if balloon_fpr %} freePageReporting='on'{% endif %}>
+  {% if balloon_stats > 0 %}
+      <stats period='{{ balloon_stats }}'/>
+  {% endif %}
+    </memballoon>
+{% endif %}
     <rng model="virtio"><backend model="random">/dev/urandom</backend></rng>
   </devices>
 </domain>

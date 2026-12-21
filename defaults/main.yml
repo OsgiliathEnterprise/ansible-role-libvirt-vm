@@ -20,6 +20,18 @@ libvirt_volume_default_format: qcow2
 # The default device for Libvirt volumes.
 libvirt_volume_default_device: disk
 
+# Default discard policy for Libvirt volumes ('unmap' enables guest TRIM hole-punching).
+libvirt_volume_default_discard: unmap
+
+# Default zero-write detection policy for Libvirt volumes ('unmap' frees zeroed blocks when discard is 'unmap').
+libvirt_volume_default_detect_zeroes: unmap
+
+# Optional default QEMU disk cache mode (e.g. 'none' for O_DIRECT; empty uses hypervisor safe default).
+libvirt_volume_default_cache: ""
+
+# Optional default QEMU async disk I/O mode (e.g. 'io_uring' or 'threads'; empty uses hypervisor default).
+libvirt_volume_default_io: ""
+
 # Path to cache downloaded images.
 libvirt_vm_image_cache_path: "{{ libvirt_image_cache_path }}"
 
@@ -29,7 +41,7 @@ libvirt_vm_image_cache_path: "{{ libvirt_image_cache_path }}"
 libvirt_image_cache_path: "/tmp/"
 
 # CPU architecture.
-libvirt_vm_arch: x86_64
+libvirt_vm_arch: "{{ ansible_facts.architecture | default('x86_64') }}"
 
 # Virtualisation engine. If not set, the role will attempt to auto-detect the
 # optimal engine to use.
@@ -101,6 +113,23 @@ libvirt_vm_sudo: true
 
 # Default CPU mode if libvirt_vm_cpu_mode or vm.cpu_mode is undefined
 libvirt_cpu_mode_default: "{{ 'host-passthrough' if libvirt_vm_engine == 'kvm' else ('maximum' if libvirt_vm_arch == 'aarch64' else 'host-model') }}"
+
+# Elastic host-guest memory & CPU sharing defaults
+libvirt_vm_memory_allocation_mode: "ondemand"
+libvirt_vm_memory_sharepages: true
+libvirt_vm_vcpu_placement: "static"
+libvirt_vm_cpuset: ""
+libvirt_vm_cpu_shares: 512
+libvirt_vm_cpu_period: 0
+libvirt_vm_cpu_quota: 0
+libvirt_vm_vcpu_scheduler: "batch"
+libvirt_vm_emulator_scheduler: "batch"
+libvirt_vm_iothreads: 1
+libvirt_vm_iothread_scheduler: "batch"
+libvirt_vm_memballoon_model: "virtio"
+libvirt_vm_memballoon_autodeflate: true
+libvirt_vm_memballoon_free_page_reporting: true
+libvirt_vm_memballoon_stats_period: 5
 
 ### DEPRECATED ###
 # Use the above settings for each item within `libvirt_vms`, instead of the

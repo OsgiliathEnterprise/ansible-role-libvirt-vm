@@ -76,9 +76,33 @@ Role Variables
     - `uuid_deterministic`: overrides default set in
       `libvirt_vm_default_uuid_deterministic`
 
-    - `memory_mb`: the memory to assign to the VM, in megabytes.
+    - `memory_mb`: the maximum memory ceiling to assign to the VM, in megabytes.
 
-    - `vcpus`: the number of VCPU cores to assign to the VM.
+    - `current_memory_mb`: optional initial boot memory allocation in megabytes
+      (`<currentMemory>`, defaults to `memory_mb`).
+
+    - `memory_allocation_mode`: `<memoryBacking><allocation mode='...'/>` policy
+      (defaults to `libvirt_vm_memory_allocation_mode`, `"ondemand"`).
+
+    - `memory_sharepages`: allow host KSM page deduplication across guests
+      (defaults to `libvirt_vm_memory_sharepages`, `true`).
+
+    - `vcpus`: the maximum number of VCPU cores to assign to the VM.
+
+    - `current_vcpus`: optional initial active VCPU count (`<= vcpus`) for hotplug.
+
+    - `vcpu_placement` / `cpuset`: `<vcpu>` placement and host CPU affinity mask
+      (defaults to `static` and empty/unpinned).
+
+    - `cpu_shares` / `cpu_period` / `cpu_quota`: `<cputune>` work-conserving weight
+      (defaults to `libvirt_vm_cpu_shares`, `512`) and optional CFS bandwidth cap.
+
+    - `vcpu_scheduler` / `emulator_scheduler` / `iothreads` / `iothread_scheduler`:
+      KVM thread scheduling policy (defaults to `batch` with `1` dedicated IOThread).
+
+    - `memballoon_model` / `memballoon_autodeflate` / `memballoon_free_page_reporting` /
+      `memballoon_stats_period`: `<memballoon>` configuration (defaults to `virtio`
+      with `autodeflate='on'`, `freePageReporting='on'`, and `<stats period='5'/>`).
 
     - `machine`: Virtual machine type. Default is `virt` when
       `libvirt_vm_arch` is `aarch64`, `None` if `libvirt_vm_engine` is `kvm`,
